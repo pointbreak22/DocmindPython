@@ -9,7 +9,7 @@ ERROR_DOC = "# Error codes\n\nError E-4471 means the license server is unreachab
 @pytest.fixture
 def svc(indexed_service, tmp_path):
     p = tmp_path / "errors.md"
-    p.write_text(ERROR_DOC)
+    p.write_text(ERROR_DOC, encoding="utf-8")
     indexed_service.ingest_file(p)
     return indexed_service
 
@@ -28,7 +28,7 @@ async def test_sparse_and_hybrid_find_exact_identifier(svc):
 
 async def test_sparse_matches_russian_word_forms(svc, tmp_path):
     p = tmp_path / "ru.md"
-    p.write_text("# Отпуск\n\nСотрудник может перенести не более десяти дней отпуска.")
+    p.write_text("# Отпуск\n\nСотрудник может перенести не более десяти дней отпуска.", encoding="utf-8")
     svc.ingest_file(p)
     hits = await svc.search("сколько дней отпуском переносится", top_k=1, mode="sparse")
     assert hits[0].chunk.title == "Отпуск"

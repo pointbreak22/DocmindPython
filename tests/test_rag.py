@@ -23,10 +23,10 @@ async def test_ask_returns_cited_answer(indexed_service):
 
 def test_reingest_replaces_chunks(service, tmp_path):
     p = tmp_path / "doc.md"
-    p.write_text("# Doc\n\n" + "alpha beta gamma. " * 100)
+    p.write_text("# Doc\n\n" + "alpha beta gamma. " * 100, encoding="utf-8")
     service.ingest_file(p)
     first = service.store.count()
-    p.write_text("# Doc\n\nshort now.")
+    p.write_text("# Doc\n\nshort now.", encoding="utf-8")
     service.ingest_file(p)
     assert service.store.count() == 1 < first
 
