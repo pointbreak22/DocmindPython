@@ -10,15 +10,24 @@ from pathlib import Path
 from typing import Annotated
 
 from anyio import to_thread
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from docmind import __version__
-from docmind.api.schemas import DocumentOut, HealthOut, QueryRequest, SearchHitOut
+from docmind.api.schemas import (
+    ChatAsk,
+    ChatCreate,
+    ChatUpdate,
+    DocumentOut,
+    HealthOut,
+    QueryRequest,
+    SearchHitOut,
+)
+from docmind.chats import Chat, ChatMessage, ChatNotFoundError, ChatStore
 from docmind.config import get_settings
 from docmind.ingestion import SUPPORTED_EXTENSIONS
 from docmind.llm import LLMError
-from docmind.models import Answer, IngestReport
+from docmind.models import Answer, IngestReport, Turn
 from docmind.rag import RAGService
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
@@ -31,19 +40,33 @@ def get_service(request: Request) -> RAGService:
 Service = Annotated[RAGService, Depends(get_service)]
 
 
+def get_chats(request: Request) -> ChatStore:
+    return request.app.state.chats  # type: ignore[no-any-return]
+
+
+Chats = Annotated[ChatStore, Depends(get_chats)]
+
+
+def sse(event: str, data: object) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
 def _ingest(svc: RAGService, path: Path, name: str) -> IngestReport:
     return svc.ingest_file(path, name, keep_original=True)
 
 
-def create_app(service: RAGService | None = None) -> FastAPI:
+def create_app(service: RAGService | None = None, chats: ChatStore | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if service is not None:
             app.state.service = service
+            app.state.chats = chats or ChatStore(":memory:")
         else:
             from docmind.container import build_service
 
-            app.state.service = await to_thread.run_sync(build_service, get_settings())
+            settings = get_settings()
+            app.state.service = await to_thread.run_sync(build_service, settings)
+            app.state.chats = chats or ChatStore(settings.chats_db)
         yield
 
     app = FastAPI(
@@ -58,7 +81,14 @@ def create_app(service: RAGService | None = None) -> FastAPI:
         return HealthOut(status="ok", chunks=svc.store.count(), llm=svc.llm.name)
 
     @app.post("/documents", response_model=list[IngestReport], status_code=201)
-    async def upload(svc: Service, files: Annotated[list[UploadFile], File()]) -> list[IngestReport]:
+    async def upload(
+        svc: Service,
+        store: Chats,
+        files: Annotated[list[UploadFile], File()],
+        chat_id: Annotated[
+            str | None, Query(description="Attach the uploaded documents to this chat")
+        ] = None,
+    ) -> list[IngestReport]:
         reports = []
         for f in files:
             name = Path(f.filename or "upload").name
@@ -72,6 +102,11 @@ def create_app(service: RAGService | None = None) -> FastAPI:
                 path = Path(tmp) / f"doc{suffix}"
                 path.write_bytes(data)
                 reports.append(await to_thread.run_sync(_ingest, svc, path, name))
+        if chat_id:
+            try:
+                store.attach(chat_id, [r.doc_id for r in reports])
+            except ChatNotFoundError as e:
+                raise HTTPException(404, str(e)) from e
         return reports
 
     @app.get("/documents", response_model=list[DocumentOut])
@@ -95,9 +130,10 @@ def create_app(service: RAGService | None = None) -> FastAPI:
         return FileResponse(path, media_type=media, content_disposition_type="inline")
 
     @app.delete("/documents/{doc_id}", status_code=204)
-    async def delete_document(svc: Service, doc_id: str) -> None:
+    async def delete_document(svc: Service, store: Chats, doc_id: str) -> None:
         try:
             await to_thread.run_sync(svc.delete_document, doc_id)
+            store.forget_document(doc_id)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -119,9 +155,6 @@ def create_app(service: RAGService | None = None) -> FastAPI:
         query = svc.retrieval_query(req.question, req.history)
         hits = await svc.search(query, req.top_k, req.doc_ids, req.mode)
 
-        def sse(event: str, data: object) -> str:
-            return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-
         async def events() -> AsyncIterator[str]:
             yield sse("citations", [c.model_dump() for c in svc.citations(hits)])
             try:
@@ -130,6 +163,82 @@ def create_app(service: RAGService | None = None) -> FastAPI:
             except LLMError as e:
                 yield sse("error", str(e))
             yield sse("done", {"model": svc.llm.name, "mode": req.mode or svc.retriever.default_mode})
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    # ---------- chats ----------
+    @app.exception_handler(ChatNotFoundError)
+    async def _chat_not_found(_: Request, exc: ChatNotFoundError) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.get("/chats", response_model=list[Chat])
+    async def list_chats(store: Chats) -> list[Chat]:
+        return store.all()
+
+    @app.post("/chats", response_model=Chat, status_code=201)
+    async def create_chat(store: Chats, req: ChatCreate) -> Chat:
+        return store.create(req.title, req.doc_ids, req.top_k, req.mode)
+
+    @app.get("/chats/{chat_id}", response_model=Chat)
+    async def get_chat(store: Chats, chat_id: str) -> Chat:
+        return store.get(chat_id)
+
+    @app.patch("/chats/{chat_id}", response_model=Chat)
+    async def update_chat(store: Chats, chat_id: str, req: ChatUpdate) -> Chat:
+        """Rename, change attached documents, or save search settings."""
+        return store.update(chat_id, req.title, req.doc_ids, req.top_k, req.mode)
+
+    @app.delete("/chats/{chat_id}", status_code=204)
+    async def delete_chat(store: Chats, chat_id: str) -> None:
+        store.delete(chat_id)
+
+    @app.get("/chats/{chat_id}/messages", response_model=list[ChatMessage])
+    async def chat_messages(store: Chats, chat_id: str) -> list[ChatMessage]:
+        return store.messages(chat_id)
+
+    @app.delete("/chats/{chat_id}/messages", status_code=204)
+    async def clear_chat(store: Chats, chat_id: str) -> None:
+        store.clear(chat_id)
+
+    @app.post("/chats/{chat_id}/ask/stream")
+    async def chat_ask_stream(svc: Service, store: Chats, chat_id: str, req: ChatAsk) -> StreamingResponse:
+        """Like /ask/stream, but scoped to the chat's documents and settings; both the question
+        and the answer are saved to the chat's history."""
+        chat = store.get(chat_id)
+        question = req.question
+        if req.regenerate:
+            question = store.drop_last_exchange(chat_id) or question
+        history = [
+            Turn(role=m.role, content=m.content)  # type: ignore[arg-type]
+            for m in store.messages(chat_id)
+            if not m.error and m.content
+        ][-20:]
+        mode = chat.mode if chat.mode in ("hybrid", "dense", "sparse") else None
+        hits = await svc.search(
+            svc.retrieval_query(question, history),
+            chat.top_k,
+            chat.doc_ids or None,
+            mode,  # type: ignore[arg-type]
+        )
+        citations = svc.citations(hits)
+        store.add_message(chat_id, "user", question)
+
+        async def events() -> AsyncIterator[str]:
+            yield sse("citations", [c.model_dump() for c in citations])
+            parts: list[str] = []
+            error = False
+            try:
+                async for delta in svc.stream_answer(question, hits, history):
+                    parts.append(delta)
+                    yield sse("token", delta)
+            except LLMError as e:
+                parts, error = [str(e)], True
+                yield sse("error", str(e))
+            finally:
+                store.add_message(
+                    chat_id, "assistant", "".join(parts).strip(), citations, svc.llm.name, chat.mode, error
+                )
+            yield sse("done", {"model": svc.llm.name, "mode": chat.mode})
 
         return StreamingResponse(events(), media_type="text/event-stream")
 

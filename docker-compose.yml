@@ -13,7 +13,8 @@ services:
       DOCMIND_QDRANT_URL: http://qdrant:6333
       DOCMIND_OLLAMA_URL: http://ollama:11434
       DOCMIND_DATA_DIR: /data/files
-    volumes: [docmind_files:/data/files]
+      DOCMIND_CHATS_DB: /data/chats/chats.db
+    volumes: [docmind_files:/data/files, docmind_chats:/data/chats]
     ports: ["8000:8000"]
     depends_on: [qdrant]
 
@@ -37,4 +38,5 @@ services:
 volumes:
   qdrant_data:
   docmind_files:
+  docmind_chats:
   ollama_data:

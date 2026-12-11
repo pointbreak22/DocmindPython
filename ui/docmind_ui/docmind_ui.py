@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import reflex as rx
 
-from docmind_ui.state import MODES, SUGGESTIONS, Citation, Doc, Message, State
+from docmind_ui.state import MODES, SUGGESTIONS, ChatItem, Citation, Doc, Message, State
 
 ACCEPT = {
     "application/pdf": [".pdf"],
@@ -12,6 +12,9 @@ ACCEPT = {
     "text/markdown": [".md", ".markdown"],
     "text/plain": [".txt"],
 }
+
+
+MODES_VAR = rx.Var.create(MODES)
 
 
 # ---------------------------------------------------------------- sidebar
@@ -90,6 +93,72 @@ def document_row(doc: Doc) -> rx.Component:
     )
 
 
+def chat_row(c: ChatItem) -> rx.Component:
+    active = c.id == State.chat_id
+    return rx.hstack(
+        rx.icon(
+            "message-square",
+            size=14,
+            color=rx.cond(active, rx.color("accent", 11), rx.color("gray", 9)),
+        ),
+        rx.vstack(
+            rx.text(c.title, size="2", weight=rx.cond(active, "bold", "medium"), truncate=True, width="100%"),
+            rx.text(
+                f"{c.messages} сообщ. · ",
+                rx.cond(c.docs > 0, f"док.: {c.docs}", "все документы"),
+                size="1",
+                color_scheme="gray",
+                trim="both",
+            ),
+            spacing="0",
+            flex="1",
+            min_width="0",
+        ),
+        rx.icon_button(
+            rx.icon("trash-2", size=14),
+            variant="ghost",
+            color_scheme="gray",
+            size="1",
+            on_click=State.delete_chat(c.id).stop_propagation,
+        ),
+        align="center",
+        width="100%",
+        padding="0.4em 0.5em",
+        border_radius="var(--radius-3)",
+        cursor="pointer",
+        background=rx.cond(active, rx.color("accent", 3), "transparent"),
+        _hover={"background": rx.cond(active, rx.color("accent", 4), rx.color("gray", 3))},
+        on_click=State.select_chat(c.id),
+    )
+
+
+def chats_section() -> rx.Component:
+    return rx.vstack(
+        rx.hstack(
+            rx.text("Чаты", weight="bold", size="2"),
+            rx.badge(State.chats.length(), variant="soft", radius="full"),
+            rx.spacer(),
+            rx.button(
+                rx.icon("plus", size=14),
+                "Новый чат",
+                size="1",
+                variant="soft",
+                on_click=State.new_chat,
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.scroll_area(
+            rx.vstack(rx.foreach(State.chats, chat_row), spacing="1", width="100%"),
+            type="hover",
+            scrollbars="vertical",
+            max_height=rx.breakpoints(initial="25vh", md="28vh"),
+        ),
+        width="100%",
+        spacing="2",
+    )
+
+
 MOBILE_ONLY = rx.breakpoints(initial="flex", md="none")
 
 
@@ -139,7 +208,7 @@ def sidebar() -> rx.Component:
 
 def sidebar_body() -> rx.Component:
     return rx.fragment(
-        rx.text("Поиск и ответы по вашим документам", size="2", color_scheme="gray"),
+        chats_section(),
         rx.separator(),
         upload_zone(),
         rx.separator(),
@@ -151,14 +220,18 @@ def sidebar_body() -> rx.Component:
                 State.selected.length() > 0,
                 rx.tooltip(
                     rx.badge(
-                        "фильтр",
+                        f"в чате: {State.selected.length()}",
                         rx.icon("x", size=12),
                         color_scheme="amber",
                         variant="soft",
                         cursor="pointer",
                         on_click=State.clear_selection,
                     ),
-                    content="Вопросы задаются только по отмеченным документам. Нажмите, чтобы сбросить.",
+                    content="Этот чат ищет только по отмеченным документам. Нажмите, чтобы отвязать все.",
+                ),
+                rx.tooltip(
+                    rx.badge("все", color_scheme="gray", variant="soft"),
+                    content="Отметьте документы, чтобы привязать их к этому чату.",
                 ),
             ),
             width="100%",
@@ -191,7 +264,15 @@ def sidebar_body() -> rx.Component:
                 rx.text(State.top_k, size="1", weight="bold"),
                 width="100%",
             ),
-            rx.slider(default_value=[5], min=1, max=10, step=1, on_value_commit=State.set_top_k, size="1"),
+            rx.slider(
+                value=[State.top_k],
+                min=1,
+                max=10,
+                step=1,
+                on_change=State.preview_top_k,
+                on_value_commit=State.set_top_k,
+                size="1",
+            ),
             width="100%",
             spacing="2",
         ),
@@ -394,8 +475,14 @@ def composer() -> rx.Component:
                 disabled=State.loading,
             ),
             rx.tooltip(
-                rx.icon_button(rx.icon("eraser"), variant="ghost", size="3", on_click=State.clear_chat),
-                content="Очистить чат",
+                rx.icon_button(
+                    rx.icon("eraser"),
+                    variant="ghost",
+                    size="3",
+                    on_click=State.clear_chat,
+                    disabled=State.loading,
+                ),
+                content="Очистить историю этого чата",
             ),
             width="100%",
             align="center",
@@ -416,6 +503,28 @@ def chat() -> rx.Component:
                 color_scheme="red",
                 width="100%",
             ),
+        ),
+        rx.hstack(
+            rx.text(
+                State.chat_title, weight="bold", size="3", truncate=True, flex="1 1 180px", min_width="0"
+            ),
+            rx.badge(
+                rx.icon("files", size=12),
+                rx.cond(
+                    State.selected.length() > 0,
+                    f"документов: {State.selected.length()}",
+                    "все документы",
+                ),
+                variant="soft",
+                color_scheme=rx.cond(State.selected.length() > 0, "amber", "gray"),
+            ),
+            rx.badge(MODES_VAR[State.search_mode], " · k=", State.top_k, variant="soft", color_scheme="gray"),
+            width="100%",
+            align="center",
+            flex_wrap="wrap",
+            row_gap="0.4em",
+            padding=rx.breakpoints(initial="0.6em 1em", md="0.9em 1.5em"),
+            border_bottom=f"1px solid {rx.color('gray', 4)}",
         ),
         rx.box(
             rx.cond(
@@ -504,4 +613,4 @@ app = rx.App(
     stylesheets=["https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"],
     style={"font_family": "Inter, system-ui, sans-serif"},
 )
-app.add_page(index, title="DocMind · вопросы к документам", on_load=State.load_documents)
+app.add_page(index, title="DocMind · вопросы к документам", on_load=State.on_load)

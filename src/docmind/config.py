@@ -12,7 +12,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="DOCMIND_", extra="ignore")
 
-    # Vector store. ":memory:" runs Qdrant in-process (handy for tests and quick demos).
+    # Vector store: a Qdrant server URL, a local folder such as "data/qdrant" (embedded Qdrant,
+    # persists without Docker), or ":memory:" (temporary; handy for tests and quick demos).
     qdrant_url: str = "http://localhost:6333"
     collection: str = "documents"
 
@@ -33,6 +34,8 @@ class Settings(BaseSettings):
 
     # Uploaded originals are kept here so citations can link to the source file
     data_dir: str = "data/files"
+    # Chats, their history, attached documents and settings (SQLite)
+    chats_db: str = "data/chats.db"
 
     # LLM
     llm_provider: Literal["anthropic", "openrouter", "ollama", "fake"] = "anthropic"

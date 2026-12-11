@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Literal
 
 from qdrant_client import QdrantClient
@@ -28,7 +29,15 @@ class QdrantStore:
 
     @classmethod
     def from_url(cls, url: str, collection: str, dim: int) -> QdrantStore:
-        client = QdrantClient(location=":memory:") if url == ":memory:" else QdrantClient(url=url)
+        """`http(s)://...` = Qdrant server, `:memory:` = in-process and temporary,
+        anything else = a local folder (embedded Qdrant that persists without Docker)."""
+        if url == ":memory:":
+            client = QdrantClient(location=":memory:")
+        elif url.startswith(("http://", "https://")):
+            client = QdrantClient(url=url)
+        else:
+            Path(url).mkdir(parents=True, exist_ok=True)
+            client = QdrantClient(path=url)
         return cls(client, collection, dim)
 
     def _ensure_collection(self) -> None:

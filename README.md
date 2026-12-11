@@ -23,7 +23,7 @@ natural language, citing the exact document and page every statement comes from.
 - **Streaming.** Answers arrive token by token over Server-Sent Events.
 - **Swappable LLM.** Claude (default), any of hundreds of models through OpenRouter (including free ones), a local model through Ollama, or an offline extractive mode for demos and tests.
 - **Optional reranking.** A cross-encoder re-scores the top candidates for higher precision.
-- **Per-document filters.** Restrict a question to selected documents.
+- **Chat sessions.** Several independent chats, each with its own history, attached documents (none attached = search everything) and search settings (mode, number of sources). Chats are stored in SQLite, so they survive a page reload and a server restart; the browser reopens the last chat.
 - **Idempotent ingestion.** Re-uploading a file replaces its old chunks (deterministic chunk ids).
 - **Measured quality.** Retrieval metrics (hit rate, MRR) and RAGAS answer metrics (faithfulness, context recall).
 - **Pure-Python UI** built with [Reflex](https://reflex.dev), light and dark themes.
@@ -119,7 +119,7 @@ docker compose exec ollama ollama pull llama3.1:8b
 ```bash
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-docker run -d -p 6333:6333 qdrant/qdrant                # or DOCMIND_QDRANT_URL=":memory:"
+docker run -d -p 6333:6333 qdrant/qdrant                # or DOCMIND_QDRANT_URL=data/qdrant (no Docker)
 
 uvicorn docmind.api.main:app --reload                   # API on :8000
 cd ui && pip install -r requirements.txt && reflex run  # UI on :3000
@@ -150,6 +150,12 @@ docmind ask "How many vacation days can be carried over?"
 | `POST` | `/search` | Search (hybrid by default), returns scored chunks |
 | `POST` | `/ask` | Answer with citations (JSON); accepts `mode` and `history` |
 | `POST` | `/ask/stream` | Same, streamed as SSE: `citations`, `token`…, `done` |
+| `GET` / `POST` | `/chats` | List chats / create one (`title`, `doc_ids`, `top_k`, `mode`) |
+| `GET` / `PATCH` / `DELETE` | `/chats/{id}` | Read, update (rename, attach documents, save settings) or delete a chat |
+| `GET` / `DELETE` | `/chats/{id}/messages` | A chat's saved history / clear it |
+| `POST` | `/chats/{id}/ask/stream` | Ask inside a chat: uses its documents, settings and history, saves both messages |
+
+`POST /documents?chat_id=…` attaches the uploaded files to that chat.
 
 ```bash
 curl -F "files=@sample_docs/vacation_policy.md" localhost:8000/documents
@@ -179,6 +185,8 @@ All settings are environment variables with the `DOCMIND_` prefix (see [.env.exa
 | `DOCMIND_SEARCH_MODE` | `hybrid` | `hybrid`, `dense` or `sparse` (BM25) |
 | `DOCMIND_TOP_K` | `5` | Sources passed to the LLM |
 | `DOCMIND_HISTORY_TURNS` | `6` | Previous messages sent with a follow-up |
+| `DOCMIND_QDRANT_URL` | `http://localhost:6333` | Qdrant server, a local folder such as `data/qdrant` (persistent, no Docker) or `:memory:` |
+| `DOCMIND_CHATS_DB` | `data/chats.db` | SQLite file with chats, their documents, settings and history |
 | `DOCMIND_DATA_DIR` | `data/files` | Where uploaded originals are kept |
 | `DOCMIND_CHUNK_SIZE` / `_OVERLAP` | `800` / `150` | Characters |
 
