@@ -183,7 +183,8 @@ class State(rx.State):
         self.messages.append(Message(role="user", content=question))
         self.messages.append(Message(role="assistant", content=""))
         self.loading = True
-        return State.stream_answer
+        # A new question always jumps to the bottom, even if the user had scrolled up.
+        return [rx.call_script("window.__docmindStick && window.__docmindStick()"), State.stream_answer]
 
     def _update_last(self, **changes) -> None:
         self.messages[-1] = dataclasses.replace(self.messages[-1], **changes)

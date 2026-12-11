@@ -430,9 +430,13 @@ def chat() -> rx.Component:
                 ),
                 empty_state(),
             ),
+            id="chat-scroll",
             flex="1",
+            min_height="0",
             width="100%",
             overflow_y=rx.breakpoints(initial="visible", md="auto"),
+            scrollbar_width="thin",
+            scrollbar_color=f"{rx.color('gray', 8)} transparent",
             padding_x=rx.breakpoints(initial="1em", md="1.5em"),
         ),
         rx.box(
@@ -456,8 +460,38 @@ def chat() -> rx.Component:
     )
 
 
+# Keeps the chat pinned to the newest message while an answer streams in, unless the
+# user has scrolled up to read something. On phones the page itself scrolls instead.
+AUTOSCROLL_JS = """
+(function () {
+  let stick = true;
+  const box = () => document.getElementById('chat-scroll');
+  const scroller = () => {
+    const el = box();
+    return el && getComputedStyle(el).overflowY === 'auto' ? el : document.scrollingElement;
+  };
+  const nearBottom = (s) => s.scrollHeight - s.scrollTop - s.clientHeight < 120;
+  const toBottom = () => { const s = scroller(); s.scrollTop = s.scrollHeight; };
+  window.__docmindStick = () => { stick = true; requestAnimationFrame(toBottom); };
+  document.addEventListener('scroll', (e) => {
+    const s = scroller();
+    if (e.target === s || (s === document.scrollingElement && e.target === document)) stick = nearBottom(s);
+  }, true);
+  const attach = () => {
+    const el = box();
+    if (!el || el.__docmindObserved) return;
+    el.__docmindObserved = true;
+    new MutationObserver(() => { if (stick) toBottom(); })
+      .observe(el, { childList: true, subtree: true, characterData: true });
+  };
+  setInterval(attach, 500);
+})();
+"""
+
+
 def index() -> rx.Component:
     return rx.flex(
+        rx.script(AUTOSCROLL_JS),
         sidebar(),
         chat(),
         direction=rx.breakpoints(initial="column", md="row"),
