@@ -498,7 +498,8 @@ def chat() -> rx.Component:
         rx.cond(
             ~State.api_ok,
             rx.callout(
-                "Не могу подключиться к API. Запустите: uvicorn docmind.api.main:app",
+                "Нет связи с API. Переподключусь сам, как только он ответит "
+                "(запуск: uvicorn docmind.api.main:app).",
                 icon="plug-zap",
                 color_scheme="red",
                 width="100%",

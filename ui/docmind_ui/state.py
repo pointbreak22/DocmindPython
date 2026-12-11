@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
 import json
@@ -87,6 +88,7 @@ class State(rx.State):
     search_mode: str = "hybrid"
     loading: bool = False
     regenerating: bool = False
+    reconnecting: bool = False
     uploading: bool = False
     api_ok: bool = True
     llm_name: str = ""
@@ -108,6 +110,8 @@ class State(rx.State):
     @rx.event
     async def on_load(self):
         await self._load_documents()
+        if not self.api_ok:
+            return State.wait_for_api
         if self.api_ok:
             await self._load_chats()
             if not self.chats:
@@ -115,6 +119,27 @@ class State(rx.State):
             if self.chat_id not in {c.id for c in self.chats}:
                 self.chat_id = self.chats[0].id
             await self._open_chat(self.chat_id)
+
+    @rx.event(background=True)
+    async def wait_for_api(self):
+        """While the API is down (e.g. restarting), poll it and reconnect on its own."""
+        async with self:
+            if self.reconnecting:
+                return
+            self.reconnecting = True
+        try:
+            for _ in range(200):  # ~10 minutes
+                await asyncio.sleep(3)
+                try:
+                    async with httpx.AsyncClient(timeout=3) as client:
+                        (await client.get(f"{API_URL}/health")).raise_for_status()
+                except httpx.HTTPError:
+                    continue
+                yield State.on_load
+                return
+        finally:
+            async with self:
+                self.reconnecting = False
 
     # ---------- documents ----------
     @rx.event
