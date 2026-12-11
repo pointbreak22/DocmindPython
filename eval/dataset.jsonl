@@ -1,0 +1,10 @@
+{"question": "How many paid vacation days does a full-time employee get per year?", "reference": "28 calendar days of paid vacation per year.", "source": "vacation_policy.md"}
+{"question": "Сколько неиспользованных дней отпуска можно перенести на следующий год?", "reference": "Можно перенести не более 10 дней.", "source": "vacation_policy.md"}
+{"question": "How far in advance must a leave request be submitted?", "reference": "At least two weeks before the first day of vacation.", "source": "vacation_policy.md"}
+{"question": "When is a doctor's note required?", "reference": "When you are sick for more than three consecutive days.", "source": "vacation_policy.md"}
+{"question": "How many days a week can employees work remotely?", "reference": "Up to three days per week after the three-month probation period.", "source": "vacation_policy.md"}
+{"question": "What language is Qdrant written in?", "reference": "Rust.", "source": "qdrant_overview.md"}
+{"question": "Which algorithm does Qdrant use for approximate nearest neighbour search?", "reference": "The HNSW graph algorithm.", "source": "qdrant_overview.md"}
+{"question": "Which distance metric is usually used for normalized sentence embeddings?", "reference": "Cosine similarity.", "source": "qdrant_overview.md"}
+{"question": "Why does RAG reduce hallucinations?", "reference": "The model answers using only retrieved document chunks and can cite its sources.", "source": "rag_explained.md"}
+{"question": "Зачем нужно перекрытие между чанками?", "reference": "Перекрытие сохраняет предложения, которые пересекают границу чанков, доступными для поиска.", "source": "rag_explained.md"}

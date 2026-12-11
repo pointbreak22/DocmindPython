@@ -1,0 +1,43 @@
+"""Application settings, loaded from environment variables or a .env file."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="DOCMIND_", extra="ignore")
+
+    # Vector store. ":memory:" runs Qdrant in-process (handy for tests and quick demos).
+    qdrant_url: str = "http://localhost:6333"
+    collection: str = "documents"
+
+    # Embeddings
+    embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    reranker_model: str | None = None  # e.g. "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+    # Chunking
+    chunk_size: int = Field(default=800, description="Target chunk size in characters")
+    chunk_overlap: int = 150
+
+    # Retrieval
+    top_k: int = 5
+    candidate_k: int = Field(default=20, description="Candidates fetched before reranking")
+    min_score: float = 0.0
+
+    # LLM
+    llm_provider: Literal["anthropic", "ollama", "fake"] = "anthropic"
+    anthropic_model: str = "claude-opus-5-5"
+    anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.1:8b"
+    max_answer_tokens: int = 4096
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,36 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports: ["6333:6333"]
+    volumes: [qdrant_data:/qdrant/storage]
+
+  api:
+    build: { context: ., dockerfile: docker/api.Dockerfile }
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DOCMIND_QDRANT_URL: http://qdrant:6333
+      DOCMIND_OLLAMA_URL: http://ollama:11434
+    ports: ["8000:8000"]
+    depends_on: [qdrant]
+
+  ui:
+    build: { context: ., dockerfile: docker/ui.Dockerfile }
+    environment:
+      DOCMIND_API_URL: http://api:8000
+    ports: ["3000:3000", "8001:8001"]
+    depends_on:
+      api: { condition: service_healthy }
+
+  # Optional local LLM: `docker compose --profile local up`, then
+  # `docker compose exec ollama ollama pull llama3.1:8b` and set DOCMIND_LLM_PROVIDER=ollama
+  ollama:
+    image: ollama/ollama:latest
+    profiles: [local]
+    ports: ["11434:11434"]
+    volumes: [ollama_data:/root/.ollama]
+
+volumes:
+  qdrant_data:
+  ollama_data:

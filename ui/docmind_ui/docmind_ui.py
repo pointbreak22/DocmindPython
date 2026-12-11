@@ -1,0 +1,327 @@
+"""DocMind web UI, written entirely in Python with Reflex."""
+
+from __future__ import annotations
+
+import reflex as rx
+
+from docmind_ui.state import SUGGESTIONS, Citation, Doc, Message, State
+
+ACCEPT = {
+    "application/pdf": [".pdf"],
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+    "text/markdown": [".md", ".markdown"],
+    "text/plain": [".txt"],
+}
+
+
+# ---------------------------------------------------------------- sidebar
+def upload_zone() -> rx.Component:
+    return rx.vstack(
+        rx.upload(
+            rx.vstack(
+                rx.icon("cloud-upload", size=28, color=rx.color("accent", 10)),
+                rx.text("Перетащите файлы или нажмите", size="2", weight="medium"),
+                rx.text("PDF · DOCX · Markdown · TXT", size="1", color_scheme="gray"),
+                align="center",
+                spacing="1",
+            ),
+            id="upload",
+            multiple=True,
+            accept=ACCEPT,
+            border=f"1.5px dashed {rx.color('accent', 7)}",
+            border_radius="var(--radius-4)",
+            padding="1.25em",
+            width="100%",
+            cursor="pointer",
+            background=rx.color("accent", 2),
+            _hover={"background": rx.color("accent", 3)},
+        ),
+        rx.foreach(
+            rx.selected_files("upload"),
+            lambda f: rx.text(f, size="1", color_scheme="gray", trim="both"),
+        ),
+        rx.button(
+            rx.cond(State.uploading, rx.spinner(size="2"), rx.icon("upload", size=16)),
+            "Проиндексировать",
+            on_click=State.handle_upload(rx.upload_files(upload_id="upload")),
+            disabled=State.uploading,
+            width="100%",
+        ),
+        width="100%",
+        spacing="2",
+    )
+
+
+def document_row(doc: Doc) -> rx.Component:
+    return rx.hstack(
+        rx.checkbox(
+            checked=State.selected.contains(doc.doc_id),
+            on_change=lambda checked: State.toggle_selected(doc.doc_id, checked),
+        ),
+        rx.vstack(
+            rx.text(doc.title, size="2", weight="medium", trim="both"),
+            rx.text(f"{doc.chunks} фрагм. · {doc.source}", size="1", color_scheme="gray"),
+            spacing="0",
+            flex="1",
+            min_width="0",
+        ),
+        rx.icon_button(
+            rx.icon("trash-2", size=14),
+            variant="ghost",
+            color_scheme="red",
+            size="1",
+            on_click=State.delete_document(doc.doc_id),
+        ),
+        align="center",
+        width="100%",
+        padding="0.4em 0.5em",
+        border_radius="var(--radius-3)",
+        _hover={"background": rx.color("gray", 3)},
+    )
+
+
+def sidebar() -> rx.Component:
+    return rx.vstack(
+        rx.hstack(
+            rx.icon("library-big", color=rx.color("accent", 10)),
+            rx.heading("DocMind", size="5"),
+            rx.spacer(),
+            rx.color_mode.button(variant="ghost", size="2"),
+            width="100%",
+            align="center",
+        ),
+        rx.text("Поиск и ответы по вашим документам", size="2", color_scheme="gray"),
+        rx.separator(),
+        upload_zone(),
+        rx.separator(),
+        rx.hstack(
+            rx.text("Документы", weight="bold", size="2"),
+            rx.badge(State.documents.length(), variant="soft", radius="full"),
+            rx.spacer(),
+            rx.cond(
+                State.selected.length() > 0,
+                rx.badge("фильтр", color_scheme="amber", variant="soft"),
+            ),
+            width="100%",
+            align="center",
+        ),
+        rx.scroll_area(
+            rx.cond(
+                State.documents.length() > 0,
+                rx.vstack(rx.foreach(State.documents, document_row), spacing="1", width="100%"),
+                rx.text("Пока пусто. Загрузите первый файл.", size="2", color_scheme="gray"),
+            ),
+            type="hover",
+            scrollbars="vertical",
+            flex="1",
+        ),
+        rx.separator(),
+        rx.vstack(
+            rx.hstack(
+                rx.text("Источников в контексте", size="1", color_scheme="gray"),
+                rx.spacer(),
+                rx.text(State.top_k, size="1", weight="bold"),
+                width="100%",
+            ),
+            rx.slider(default_value=[5], min=1, max=10, step=1, on_value_commit=State.set_top_k, size="1"),
+            width="100%",
+            spacing="2",
+        ),
+        rx.hstack(
+            rx.box(
+                width="8px",
+                height="8px",
+                border_radius="50%",
+                background=rx.cond(State.api_ok, rx.color("grass", 9), rx.color("red", 9)),
+            ),
+            rx.text(
+                rx.cond(State.api_ok, State.llm_name, "API недоступен"),
+                size="1",
+                color_scheme="gray",
+            ),
+            align="center",
+        ),
+        width=["100%", "100%", "320px"],
+        min_width=["auto", "auto", "320px"],
+        height=["auto", "auto", "100vh"],
+        padding="1.25em",
+        spacing="3",
+        border_right=f"1px solid {rx.color('gray', 4)}",
+        background=rx.color("gray", 1),
+    )
+
+
+# ---------------------------------------------------------------- chat
+def citation_card(c: Citation) -> rx.Component:
+    return rx.hover_card.root(
+        rx.hover_card.trigger(
+            rx.badge(
+                rx.text(f"[{c.index}]", weight="bold"),
+                rx.text(c.title, trim="both", max_width="180px"),
+                rx.cond(c.page > 0, rx.text(f"стр. {c.page}")),
+                variant="surface",
+                radius="full",
+                size="2",
+                cursor="help",
+            )
+        ),
+        rx.hover_card.content(
+            rx.vstack(
+                rx.hstack(
+                    rx.text(c.title, weight="bold", size="2"),
+                    rx.spacer(),
+                    rx.badge(f"score {c.score}", variant="soft", size="1"),
+                    width="100%",
+                ),
+                rx.text(c.snippet, size="2", color_scheme="gray"),
+                rx.text(c.source, size="1", color_scheme="gray", font_family="monospace"),
+                spacing="2",
+            ),
+            max_width="420px",
+        ),
+    )
+
+
+def message_bubble(m: Message) -> rx.Component:
+    is_user = m.role == "user"
+    return rx.box(
+        rx.cond(
+            is_user,
+            rx.text(m.content, size="3"),
+            rx.vstack(
+                rx.cond(
+                    m.content == "",
+                    rx.hstack(rx.spinner(size="2"), rx.text("Ищу в документах…", color_scheme="gray")),
+                    rx.cond(
+                        m.error,
+                        rx.callout(m.content, icon="triangle-alert", color_scheme="red", width="100%"),
+                        rx.markdown(m.content),
+                    ),
+                ),
+                rx.cond(
+                    m.citations.length() > 0,
+                    rx.flex(rx.foreach(m.citations, citation_card), wrap="wrap", gap="2"),
+                ),
+                rx.cond(m.model != "", rx.text(m.model, size="1", color_scheme="gray")),
+                spacing="3",
+                width="100%",
+            ),
+        ),
+        align_self=rx.cond(is_user, "flex-end", "flex-start"),
+        max_width=rx.cond(is_user, "75%", "100%"),
+        background=rx.cond(is_user, rx.color("accent", 9), "transparent"),
+        color=rx.cond(is_user, "white", "inherit"),
+        padding=rx.cond(is_user, "0.6em 1em", "0.25em 0"),
+        border_radius="var(--radius-5)",
+    )
+
+
+def empty_state() -> rx.Component:
+    return rx.vstack(
+        rx.icon("sparkles", size=40, color=rx.color("accent", 9)),
+        rx.heading("Спросите что-нибудь о своих документах", size="6", align="center"),
+        rx.text(
+            "Ответ строится только по загруженным файлам и содержит ссылки на источники.",
+            color_scheme="gray",
+            align="center",
+        ),
+        rx.flex(
+            *[
+                rx.button(s, variant="soft", radius="full", size="2", on_click=State.ask_suggestion(s))
+                for s in SUGGESTIONS
+            ],
+            wrap="wrap",
+            gap="2",
+            justify="center",
+        ),
+        align="center",
+        justify="center",
+        spacing="4",
+        height="100%",
+        padding="2em",
+    )
+
+
+def composer() -> rx.Component:
+    return rx.form(
+        rx.hstack(
+            rx.input(
+                name="question",
+                placeholder="Задайте вопрос по документам…",
+                size="3",
+                radius="full",
+                flex="1",
+                disabled=State.loading,
+                auto_focus=True,
+            ),
+            rx.icon_button(
+                rx.cond(State.loading, rx.spinner(), rx.icon("arrow-up")),
+                type="submit",
+                size="3",
+                radius="full",
+                disabled=State.loading,
+            ),
+            rx.tooltip(
+                rx.icon_button(rx.icon("eraser"), variant="ghost", size="3", on_click=State.clear_chat),
+                content="Очистить чат",
+            ),
+            width="100%",
+            align="center",
+        ),
+        on_submit=State.ask,
+        reset_on_submit=True,
+        width="100%",
+    )
+
+
+def chat() -> rx.Component:
+    return rx.vstack(
+        rx.cond(
+            ~State.api_ok,
+            rx.callout(
+                "Не могу подключиться к API. Запустите: uvicorn docmind.api.main:app",
+                icon="plug-zap",
+                color_scheme="red",
+                width="100%",
+            ),
+        ),
+        rx.box(
+            rx.cond(
+                State.messages.length() > 0,
+                rx.vstack(
+                    rx.foreach(State.messages, message_bubble),
+                    spacing="5",
+                    width="100%",
+                    max_width="820px",
+                    margin_x="auto",
+                    padding_y="1.5em",
+                ),
+                empty_state(),
+            ),
+            flex="1",
+            width="100%",
+            overflow_y="auto",
+            padding_x="1.5em",
+        ),
+        rx.box(composer(), width="100%", max_width="820px", margin_x="auto", padding="1em 1.5em 1.5em"),
+        flex="1",
+        height="100vh",
+        spacing="0",
+    )
+
+
+def index() -> rx.Component:
+    return rx.flex(
+        sidebar(),
+        chat(),
+        direction=rx.breakpoints(initial="column", md="row"),
+        width="100%",
+        min_height="100vh",
+    )
+
+
+app = rx.App(
+    stylesheets=["https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"],
+    style={"font_family": "Inter, system-ui, sans-serif"},
+)
+app.add_page(index, title="DocMind · вопросы к документам", on_load=State.load_documents)
