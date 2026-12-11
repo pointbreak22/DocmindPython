@@ -7,6 +7,8 @@ from docmind.embeddings import Embedder, HashingEmbedder, SentenceTransformerEmb
 from docmind.llm import build_llm
 from docmind.rag import RAGService
 from docmind.retrieval import CrossEncoderReranker, Retriever
+from docmind.sparse import BM25Encoder
+from docmind.storage import FileStore
 from docmind.vectorstore import QdrantStore
 
 
@@ -19,15 +21,25 @@ def build_service(settings: Settings, embedder: Embedder | None = None) -> RAGSe
         )
     store = QdrantStore.from_url(settings.qdrant_url, settings.collection, embedder.dim)
     reranker = CrossEncoderReranker(settings.reranker_model) if settings.reranker_model else None
+    bm25 = BM25Encoder()
     retriever = Retriever(
-        embedder, store, reranker, candidate_k=settings.candidate_k, min_score=settings.min_score
+        embedder,
+        store,
+        reranker,
+        bm25=bm25,
+        candidate_k=settings.candidate_k,
+        min_score=settings.min_score,
+        default_mode=settings.search_mode,
     )
     return RAGService(
         embedder,
         store,
         retriever,
         build_llm(settings),
+        files=FileStore(settings.data_dir),
+        bm25=bm25,
         chunk_size=settings.chunk_size,
         chunk_overlap=settings.chunk_overlap,
         top_k=settings.top_k,
+        history_turns=settings.history_turns,
     )

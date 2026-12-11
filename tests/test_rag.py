@@ -33,9 +33,8 @@ def test_reingest_replaces_chunks(service, tmp_path):
 
 def test_delete_document(indexed_service):
     docs = indexed_service.store.list_documents()
-    assert len(docs) == 3
-    indexed_service.store.delete_document(docs[0]["doc_id"])
-    assert len(indexed_service.store.list_documents()) == 2
+    indexed_service.delete_document(docs[0]["doc_id"])
+    assert len(indexed_service.store.list_documents()) == len(docs) - 1
 
 
 async def test_no_documents_gives_graceful_answer(service):

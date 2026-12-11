@@ -4,7 +4,7 @@ Retrieval metrics (hit rate@k, MRR) need no LLM and run in seconds.
 With --ragas, answers are also generated and judged by RAGAS (faithfulness, context recall),
 using Claude as the judge model.
 
-    python eval/evaluate.py                     # retrieval metrics only
+    python eval/evaluate.py                     # retrieval metrics for hybrid, dense and BM25
     python eval/evaluate.py --ragas             # + RAGAS answer quality (needs ANTHROPIC_API_KEY)
     python eval/evaluate.py --offline           # hashing embedder, in-memory Qdrant (CI smoke test)
 """
@@ -19,6 +19,7 @@ from pathlib import Path
 from docmind.config import Settings
 from docmind.container import build_service
 from docmind.rag import RAGService
+from docmind.vectorstore import SearchMode
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -27,15 +28,19 @@ def load_dataset(path: Path) -> list[dict[str, str]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-async def retrieval_metrics(svc: RAGService, rows: list[dict[str, str]], k: int) -> dict[str, float]:
-    hits_at_k, rr = 0, 0.0
+async def retrieval_metrics(
+    svc: RAGService, rows: list[dict[str, str]], k: int, mode: SearchMode
+) -> dict[str, float]:
+    hits_at_1, hits_at_k, rr = 0, 0, 0.0
     for row in rows:
-        hits = await svc.search(row["question"], top_k=k)
+        hits = await svc.search(row["question"], top_k=k, mode=mode)
         ranks = [i for i, h in enumerate(hits, 1) if Path(h.chunk.source).name == row["source"]]
         if ranks:
+            hits_at_1 += ranks[0] == 1
             hits_at_k += 1
             rr += 1 / ranks[0]
-    return {f"hit_rate@{k}": hits_at_k / len(rows), "mrr": rr / len(rows)}
+    n = len(rows)
+    return {"hit_rate@1": hits_at_1 / n, f"hit_rate@{k}": hits_at_k / n, "mrr": rr / n}
 
 
 async def ragas_metrics(svc: RAGService, rows: list[dict[str, str]], judge_model: str) -> dict[str, float]:
@@ -88,11 +93,20 @@ def main() -> None:
         svc.ingest_file(f)
 
     rows = load_dataset(args.dataset)
-    report = asyncio.run(retrieval_metrics(svc, rows, args.k))
+    modes: list[SearchMode] = ["hybrid", "dense", "sparse"]
+    report: dict[str, dict[str, float]] = {
+        mode: {
+            name: round(v, 3) for name, v in asyncio.run(retrieval_metrics(svc, rows, args.k, mode)).items()
+        }
+        for mode in modes
+    }
+    print(f"{len(rows)} questions, {svc.store.count()} chunks\n")
+    print(f"{'mode':<8}" + "".join(f"{m:>14}" for m in report["hybrid"]))
+    for mode, metrics in report.items():
+        print(f"{mode:<8}" + "".join(f"{v:>14.3f}" for v in metrics.values()))
     if args.ragas:
-        report |= asyncio.run(ragas_metrics(svc, rows, settings.anthropic_model))
-
-    print(json.dumps({"questions": len(rows), **{k: round(v, 3) for k, v in report.items()}}, indent=2))
+        answer_quality = asyncio.run(ragas_metrics(svc, rows, settings.anthropic_model))
+        print("\nRAGAS (hybrid):", json.dumps({k: round(v, 3) for k, v in answer_quality.items()}))
 
 
 if __name__ == "__main__":

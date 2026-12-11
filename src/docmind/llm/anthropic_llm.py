@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Literal
+from typing import Literal, cast
 
 import anthropic
+from anthropic.types.beta import BetaMessageParam
 
-from docmind.llm.base import LLMError
+from docmind.llm.base import ChatMessage, LLMError
 
 
 class AnthropicLLM:
@@ -24,13 +25,13 @@ class AnthropicLLM:
         self._effort = effort
         self._max_tokens = max_tokens
 
-    async def stream(self, system: str, prompt: str) -> AsyncIterator[str]:
+    async def stream(self, system: str, messages: list[ChatMessage]) -> AsyncIterator[str]:
         try:
             async with self._client.beta.messages.stream(
                 model=self.model,
                 max_tokens=self._max_tokens,
                 system=system,
-                messages=[{"role": "user", "content": prompt}],
+                messages=cast("list[BetaMessageParam]", list(messages)),
                 thinking={"type": "adaptive"},
                 output_config={"effort": self._effort},
                 # If a safety classifier declines, the API retries on a fallback model.

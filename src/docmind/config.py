@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     top_k: int = 5
     candidate_k: int = Field(default=20, description="Candidates fetched before reranking")
     min_score: float = 0.0
+    search_mode: Literal["hybrid", "dense", "sparse"] = "hybrid"
+    history_turns: int = Field(default=6, description="Previous messages sent with a follow-up")
+
+    # Uploaded originals are kept here so citations can link to the source file
+    data_dir: str = "data/files"
 
     # LLM
     llm_provider: Literal["anthropic", "ollama", "fake"] = "anthropic"

@@ -6,6 +6,7 @@ __pycache__/
 .ruff_cache/
 .env
 eval/results/
+data/
 # Reflex build output
 ui/.web/
 ui/.states/

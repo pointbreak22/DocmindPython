@@ -5,11 +5,14 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncIterator
 
+from docmind.llm.base import ChatMessage
+
 
 class FakeLLM:
     name = "fake:extractive"
 
-    async def stream(self, system: str, prompt: str) -> AsyncIterator[str]:
+    async def stream(self, system: str, messages: list[ChatMessage]) -> AsyncIterator[str]:
+        prompt = messages[-1]["content"]
         m = re.search(r'<source id="(\d+)"[^>]*>\s*(.*?)\s*</source>', prompt, flags=re.DOTALL)
         if not m:
             yield "I could not find the answer in the provided documents."

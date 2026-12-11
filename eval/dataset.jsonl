@@ -8,3 +8,8 @@
 {"question": "Which distance metric is usually used for normalized sentence embeddings?", "reference": "Cosine similarity.", "source": "qdrant_overview.md"}
 {"question": "Why does RAG reduce hallucinations?", "reference": "The model answers using only retrieved document chunks and can cite its sources.", "source": "rag_explained.md"}
 {"question": "Зачем нужно перекрытие между чанками?", "reference": "Перекрытие сохраняет предложения, которые пересекают границу чанков, доступными для поиска.", "source": "rag_explained.md"}
+{"question": "What does error E-4471 mean?", "reference": "The license server is unreachable; check the VPN and restart the DocAgent service.", "source": "it_support.md"}
+{"question": "W-0090", "reference": "The client version is outdated and should be updated through the software center.", "source": "it_support.md"}
+{"question": "Что делать при ошибке E-1203?", "reference": "Превышена дисковая квота: заархивировать старые проекты или запросить увеличение квоты.", "source": "it_support.md"}
+{"question": "How often do passwords expire?", "reference": "Every 90 days.", "source": "it_support.md"}
+{"question": "Через сколько дней доставляют новый ноутбук?", "reference": "В течение пяти рабочих дней.", "source": "it_support.md"}

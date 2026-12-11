@@ -16,7 +16,9 @@ natural language, citing the exact document and page every statement comes from.
 
 ## Features
 
-- **Grounded answers with citations.** The model only sees retrieved chunks and cites them as `[1]`, `[2]`; hover a citation to see the source passage, file and page.
+- **Grounded answers with citations.** The model only sees retrieved chunks and cites them as `[1]`, `[2]`; hover a citation to see the passage and open the original file (PDFs open on the cited page).
+- **Hybrid search.** Dense embeddings find paraphrases, BM25 finds exact terms such as error codes, names and numbers; Qdrant fuses both rankings with Reciprocal Rank Fusion. Switchable per question: hybrid, semantic only or keywords only.
+- **Follow-up questions.** The conversation history goes to the LLM, and a follow-up like "and for sick leave?" is searched together with the previous question.
 - **Multilingual.** Multilingual embeddings: ask in Russian about English documents and vice versa.
 - **Streaming.** Answers arrive token by token over Server-Sent Events.
 - **Swappable LLM.** Claude (default), any local model through Ollama, or an offline extractive mode for demos and tests.
@@ -41,20 +43,31 @@ flowchart LR
         L["Loaders<br/>PyMuPDF · python-docx · Markdown"] --> C["Recursive chunker<br/>with overlap"]
     end
     subgraph Retrieval
-        E["Embedder<br/>sentence-transformers"] --> Q[("Qdrant")]
+        E["Dense embedder<br/>sentence-transformers"] --> Q[("Qdrant<br/>dense + sparse<br/>RRF fusion")]
+        B["BM25 encoder<br/>stemmed ru/en"] --> Q
         Q --> RR["Cross-encoder<br/>reranker (optional)"]
     end
     LLM["LLM<br/>Claude · Ollama"]
 
     U -- HTTP --> R1 --> L
-    C --> E
-    U -- SSE --> R2 --> E
+    C --> E & B
+    U -- SSE --> R2 --> E & B
     RR --> P["Prompt with<br/>numbered sources"] --> LLM --> R2
 ```
 
-**Ask flow:** question → embedding → top-k similar chunks in Qdrant → (rerank) → prompt with numbered
-`<source>` blocks → the LLM streams an answer that cites `[n]` → the UI renders the answer and
-citation cards.
+**Ask flow:** question (+ previous question for follow-ups) → dense embedding and BM25 terms →
+Qdrant runs both searches and fuses them with RRF → (rerank) → prompt with conversation history and
+numbered `<source>` blocks → the LLM streams an answer that cites `[n]` → the UI renders the answer
+and citation cards linking to the original files.
+
+### How hybrid search works
+
+Each chunk is stored with two vectors: a dense embedding and a sparse BM25 vector. The sparse vector
+holds the saturated, length-normalised frequency of each stemmed term (Snowball stemmers for Russian
+and English, so "отпуска" matches "отпуск"); Qdrant applies IDF over the whole collection
+(`Modifier.IDF`), so there is no separate keyword index to maintain. At query time both searches run
+inside one Qdrant request and their rankings are merged with Reciprocal Rank Fusion, which needs no
+score calibration between the two very different scales.
 
 ### Project layout
 
@@ -64,8 +77,10 @@ src/docmind/
 ├── llm/              LLM protocol + Anthropic, Ollama and offline implementations
 ├── api/              FastAPI app, request/response schemas
 ├── embeddings.py     Embedder protocol, sentence-transformers and hashing backends
-├── vectorstore.py    Qdrant wrapper (upsert, filtered search, delete, list)
-├── retrieval.py      dense retrieval + optional cross-encoder reranking
+├── sparse.py         BM25 sparse vectors with ru/en stemming
+├── vectorstore.py    Qdrant wrapper: dense + sparse vectors, hybrid/dense/sparse search
+├── retrieval.py      retrieval modes + optional cross-encoder reranking
+├── storage.py        keeps uploaded originals for citation links
 ├── rag.py            RAGService: ingest, search, stream cited answers
 ├── container.py      builds the object graph from settings
 └── cli.py            `docmind ingest` / `docmind ask`
@@ -127,15 +142,22 @@ docmind ask "How many vacation days can be carried over?"
 | `GET` | `/health` | Status, number of indexed chunks, active LLM |
 | `POST` | `/documents` | Upload one or more files (multipart) |
 | `GET` | `/documents` | List indexed documents |
+| `GET` | `/documents/{doc_id}/file` | The original file (inline; PDFs accept `#page=N`) |
 | `DELETE` | `/documents/{doc_id}` | Remove a document |
-| `POST` | `/search` | Semantic search, returns scored chunks |
-| `POST` | `/ask` | Answer with citations (JSON) |
+| `POST` | `/search` | Search (hybrid by default), returns scored chunks |
+| `POST` | `/ask` | Answer with citations (JSON); accepts `mode` and `history` |
 | `POST` | `/ask/stream` | Same, streamed as SSE: `citations`, `token`…, `done` |
 
 ```bash
 curl -F "files=@sample_docs/vacation_policy.md" localhost:8000/documents
-curl -X POST localhost:8000/ask -H "Content-Type: application/json" \
-     -d '{"question": "How many vacation days do I get?"}'
+curl -X POST localhost:8000/ask -H "Content-Type: application/json" -d '{
+  "question": "and for sick leave?",
+  "mode": "hybrid",
+  "history": [
+    {"role": "user", "content": "How many vacation days do I get?"},
+    {"role": "assistant", "content": "28 calendar days per year [1]."}
+  ]
+}'
 ```
 
 ## Configuration
@@ -149,18 +171,34 @@ All settings are environment variables with the `DOCMIND_` prefix (see [.env.exa
 | `DOCMIND_ANTHROPIC_EFFORT` | `medium` | `low` … `max`: depth vs. cost |
 | `DOCMIND_EMBEDDING_MODEL` | `paraphrase-multilingual-MiniLM-L12-v2` | Any sentence-transformers model, or `hashing` for offline |
 | `DOCMIND_RERANKER_MODEL` | – | e.g. `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` |
+| `DOCMIND_SEARCH_MODE` | `hybrid` | `hybrid`, `dense` or `sparse` (BM25) |
 | `DOCMIND_TOP_K` | `5` | Sources passed to the LLM |
+| `DOCMIND_HISTORY_TURNS` | `6` | Previous messages sent with a follow-up |
+| `DOCMIND_DATA_DIR` | `data/files` | Where uploaded originals are kept |
 | `DOCMIND_CHUNK_SIZE` / `_OVERLAP` | `800` / `150` | Characters |
 
 ## Evaluation
 
 ```bash
-python eval/evaluate.py            # retrieval: hit rate@k and MRR
+python eval/evaluate.py            # retrieval: hit rate@1/@k and MRR for each search mode
 python eval/evaluate.py --ragas    # + RAGAS faithfulness and context recall (Claude as judge)
 ```
 
 `eval/dataset.jsonl` holds questions (English and Russian) with reference answers and the expected
 source file. Add your own rows to benchmark chunk size, embedding model or reranker changes.
+
+The output compares the three search modes side by side:
+
+```
+mode        hit_rate@1    hit_rate@3           mrr
+hybrid           0.800         0.933         0.867
+dense            0.733         0.867         0.800
+sparse           0.800         0.800         0.800
+```
+
+(These numbers come from the offline CI smoke test with a hashing embedder; run the script with the
+real embedding model for meaningful figures. Questions with exact identifiers like `E-4471` are
+where BM25 and hybrid search pull ahead.)
 
 ## Tests
 
@@ -174,9 +212,8 @@ CI (GitHub Actions) runs lint, type checks, tests, an offline eval and builds th
 
 ## Roadmap
 
-- Hybrid search (BM25 + dense) with reciprocal rank fusion
 - OCR for scanned PDFs
-- Chat history / follow-up questions
+- LLM-based query rewriting for follow-ups
 - Per-user collections and auth
 
 ## License

@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from docmind.llm.base import LLMError
+from docmind.llm.base import ChatMessage, LLMError
 
 
 class OllamaLLM:
@@ -16,14 +16,11 @@ class OllamaLLM:
         self.name = f"ollama:{model}"
         self._url = base_url.rstrip("/") + "/api/chat"
 
-    async def stream(self, system: str, prompt: str) -> AsyncIterator[str]:
+    async def stream(self, system: str, messages: list[ChatMessage]) -> AsyncIterator[str]:
         payload = {
             "model": self.model,
             "stream": True,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
-            ],
+            "messages": [{"role": "system", "content": system}, *messages],
         }
         try:
             async with (

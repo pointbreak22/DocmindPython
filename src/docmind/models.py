@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -44,8 +45,16 @@ class SearchHit(BaseModel):
     score: float
 
 
+class Turn(BaseModel):
+    """One previous message of the conversation, for follow-up questions."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=8000)
+
+
 class Citation(BaseModel):
     index: int = Field(description="Number used in the answer, e.g. [1]")
+    doc_id: str
     source: str
     title: str
     page: int | None

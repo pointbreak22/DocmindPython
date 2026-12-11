@@ -12,6 +12,8 @@ services:
     environment:
       DOCMIND_QDRANT_URL: http://qdrant:6333
       DOCMIND_OLLAMA_URL: http://ollama:11434
+      DOCMIND_DATA_DIR: /data/files
+    volumes: [docmind_files:/data/files]
     ports: ["8000:8000"]
     depends_on: [qdrant]
 
@@ -19,6 +21,7 @@ services:
     build: { context: ., dockerfile: docker/ui.Dockerfile }
     environment:
       DOCMIND_API_URL: http://api:8000
+      DOCMIND_PUBLIC_API_URL: http://localhost:8000  # links opened by the browser
     ports: ["3000:3000", "8001:8001"]
     depends_on:
       api: { condition: service_healthy }
@@ -33,4 +36,5 @@ services:
 
 volumes:
   qdrant_data:
+  docmind_files:
   ollama_data:

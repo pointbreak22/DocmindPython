@@ -11,7 +11,7 @@ from typing import Annotated
 
 from anyio import to_thread
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from docmind import __version__
 from docmind.api.schemas import DocumentOut, HealthOut, QueryRequest, SearchHitOut
@@ -29,6 +29,10 @@ def get_service(request: Request) -> RAGService:
 
 
 Service = Annotated[RAGService, Depends(get_service)]
+
+
+def _ingest(svc: RAGService, path: Path, name: str) -> IngestReport:
+    return svc.ingest_file(path, name, keep_original=True)
 
 
 def create_app(service: RAGService | None = None) -> FastAPI:
@@ -67,33 +71,53 @@ def create_app(service: RAGService | None = None) -> FastAPI:
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / f"doc{suffix}"
                 path.write_bytes(data)
-                reports.append(await to_thread.run_sync(svc.ingest_file, path, name))
+                reports.append(await to_thread.run_sync(_ingest, svc, path, name))
         return reports
 
     @app.get("/documents", response_model=list[DocumentOut])
     async def list_documents(svc: Service) -> list[dict[str, object]]:
-        return await to_thread.run_sync(svc.store.list_documents)
+        docs = await to_thread.run_sync(svc.store.list_documents)
+        for d in docs:
+            d["has_file"] = bool(svc.files and svc.files.get(str(d["doc_id"])))
+        return docs
+
+    @app.get("/documents/{doc_id}/file", response_class=FileResponse)
+    async def get_document_file(svc: Service, doc_id: str) -> FileResponse:
+        """The original uploaded file, shown inline (PDF viewers honour `#page=N`)."""
+        try:
+            path = svc.files.get(doc_id) if svc.files else None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        if path is None:
+            raise HTTPException(404, "Original file not stored for this document")
+        # Markdown and text are shown as plain text instead of being downloaded
+        media = "text/plain; charset=utf-8" if path.suffix in {".md", ".markdown", ".txt"} else None
+        return FileResponse(path, media_type=media, content_disposition_type="inline")
 
     @app.delete("/documents/{doc_id}", status_code=204)
     async def delete_document(svc: Service, doc_id: str) -> None:
-        await to_thread.run_sync(svc.store.delete_document, doc_id)
+        try:
+            await to_thread.run_sync(svc.delete_document, doc_id)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.post("/search", response_model=list[SearchHitOut])
     async def search(svc: Service, req: QueryRequest) -> list[SearchHitOut]:
-        hits = await svc.search(req.question, req.top_k, req.doc_ids)
+        hits = await svc.search(req.question, req.top_k, req.doc_ids, req.mode)
         return [SearchHitOut(score=h.score, chunk=h.chunk) for h in hits]
 
     @app.post("/ask", response_model=Answer)
     async def ask(svc: Service, req: QueryRequest) -> Answer:
         try:
-            return await svc.ask(req.question, req.top_k, req.doc_ids)
+            return await svc.ask(req.question, req.top_k, req.doc_ids, req.history, req.mode)
         except LLMError as e:
             raise HTTPException(502, str(e)) from e
 
     @app.post("/ask/stream")
     async def ask_stream(svc: Service, req: QueryRequest) -> StreamingResponse:
         """Server-Sent Events: one `citations` event, then `token` events, then `done`."""
-        hits = await svc.search(req.question, req.top_k, req.doc_ids)
+        query = svc.retrieval_query(req.question, req.history)
+        hits = await svc.search(query, req.top_k, req.doc_ids, req.mode)
 
         def sse(event: str, data: object) -> str:
             return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -101,11 +125,11 @@ def create_app(service: RAGService | None = None) -> FastAPI:
         async def events() -> AsyncIterator[str]:
             yield sse("citations", [c.model_dump() for c in svc.citations(hits)])
             try:
-                async for delta in svc.stream_answer(req.question, hits):
+                async for delta in svc.stream_answer(req.question, hits, req.history):
                     yield sse("token", delta)
             except LLMError as e:
                 yield sse("error", str(e))
-            yield sse("done", {"model": svc.llm.name})
+            yield sse("done", {"model": svc.llm.name, "mode": req.mode or svc.retriever.default_mode})
 
         return StreamingResponse(events(), media_type="text/event-stream")
 

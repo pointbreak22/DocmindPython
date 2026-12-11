@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import reflex as rx
 
-from docmind_ui.state import SUGGESTIONS, Citation, Doc, Message, State
+from docmind_ui.state import MODES, SUGGESTIONS, Citation, Doc, Message, State
 
 ACCEPT = {
     "application/pdf": [".pdf"],
@@ -59,8 +59,18 @@ def document_row(doc: Doc) -> rx.Component:
             on_change=lambda checked: State.toggle_selected(doc.doc_id, checked),
         ),
         rx.vstack(
-            rx.text(doc.title, size="2", weight="medium", trim="both"),
-            rx.text(f"{doc.chunks} фрагм. · {doc.source}", size="1", color_scheme="gray"),
+            rx.cond(
+                doc.has_file,
+                rx.link(doc.title, href=doc.url, is_external=True, size="2", weight="medium"),
+                rx.text(doc.title, size="2", weight="medium", trim="both"),
+            ),
+            rx.text(
+                rx.cond(doc.pages > 0, f"{doc.pages} стр. · ", ""),
+                f"{doc.chunks} фрагм. · {doc.source}",
+                size="1",
+                color_scheme="gray",
+                trim="both",
+            ),
             spacing="0",
             flex="1",
             min_width="0",
@@ -100,7 +110,17 @@ def sidebar() -> rx.Component:
             rx.spacer(),
             rx.cond(
                 State.selected.length() > 0,
-                rx.badge("фильтр", color_scheme="amber", variant="soft"),
+                rx.tooltip(
+                    rx.badge(
+                        "фильтр",
+                        rx.icon("x", size=12),
+                        color_scheme="amber",
+                        variant="soft",
+                        cursor="pointer",
+                        on_click=State.clear_selection,
+                    ),
+                    content="Вопросы задаются только по отмеченным документам. Нажмите, чтобы сбросить.",
+                ),
             ),
             width="100%",
             align="center",
@@ -117,6 +137,14 @@ def sidebar() -> rx.Component:
         ),
         rx.separator(),
         rx.vstack(
+            rx.text("Режим поиска", size="1", color_scheme="gray"),
+            rx.segmented_control.root(
+                *[rx.segmented_control.item(label, value=value) for value, label in MODES.items()],
+                value=State.search_mode,
+                on_change=State.set_search_mode,
+                size="1",
+                width="100%",
+            ),
             rx.hstack(
                 rx.text("Источников в контексте", size="1", color_scheme="gray"),
                 rx.spacer(),
@@ -152,6 +180,13 @@ def sidebar() -> rx.Component:
 
 
 # ---------------------------------------------------------------- chat
+@rx.memo
+def answer_markdown(content: str) -> rx.Component:
+    # A separate React component: rx.markdown calls hooks, which must not run inside a
+    # conditional branch of the message foreach.
+    return rx.markdown(content)
+
+
 def citation_card(c: Citation) -> rx.Component:
     return rx.hover_card.root(
         rx.hover_card.trigger(
@@ -174,7 +209,23 @@ def citation_card(c: Citation) -> rx.Component:
                     width="100%",
                 ),
                 rx.text(c.snippet, size="2", color_scheme="gray"),
-                rx.text(c.source, size="1", color_scheme="gray", font_family="monospace"),
+                rx.hstack(
+                    rx.text(c.source, size="1", color_scheme="gray", font_family="monospace"),
+                    rx.spacer(),
+                    rx.link(
+                        rx.hstack(
+                            rx.text(rx.cond(c.page > 0, f"Открыть стр. {c.page}", "Открыть файл")),
+                            rx.icon("external-link", size=12),
+                            spacing="1",
+                            align="center",
+                        ),
+                        href=c.url,
+                        is_external=True,
+                        size="1",
+                    ),
+                    width="100%",
+                    align="center",
+                ),
                 spacing="2",
             ),
             max_width="420px",
@@ -182,7 +233,41 @@ def citation_card(c: Citation) -> rx.Component:
     )
 
 
-def message_bubble(m: Message) -> rx.Component:
+def answer_actions(m: Message, i: rx.Var[int]) -> rx.Component:
+    # Visibility is toggled with props, not rx.cond branches: components inside a foreach must
+    # render the same hooks every time.
+    return rx.hstack(
+        rx.text(m.model, rx.cond(m.mode != "", f" · {m.mode}", ""), size="1", color_scheme="gray"),
+        rx.spacer(),
+        rx.tooltip(
+            rx.icon_button(
+                rx.icon("copy", size=14),
+                variant="ghost",
+                size="1",
+                color_scheme="gray",
+                on_click=State.copy_answer(m.content),
+            ),
+            content="Скопировать",
+        ),
+        rx.tooltip(
+            rx.icon_button(
+                rx.icon("refresh-cw", size=14),
+                variant="ghost",
+                size="1",
+                color_scheme="gray",
+                on_click=State.regenerate,
+                display=rx.cond(i == State.messages.length() - 1, "inline-flex", "none"),
+            ),
+            content="Ответить заново (например, в другом режиме поиска)",
+        ),
+        width="100%",
+        align="center",
+        spacing="3",
+        visibility=rx.cond(State.loading | (m.content == ""), "hidden", "visible"),
+    )
+
+
+def message_bubble(m: Message, i: rx.Var[int]) -> rx.Component:
     is_user = m.role == "user"
     return rx.box(
         rx.cond(
@@ -195,14 +280,14 @@ def message_bubble(m: Message) -> rx.Component:
                     rx.cond(
                         m.error,
                         rx.callout(m.content, icon="triangle-alert", color_scheme="red", width="100%"),
-                        rx.markdown(m.content),
+                        answer_markdown(content=m.content),
                     ),
                 ),
                 rx.cond(
                     m.citations.length() > 0,
                     rx.flex(rx.foreach(m.citations, citation_card), wrap="wrap", gap="2"),
                 ),
-                rx.cond(m.model != "", rx.text(m.model, size="1", color_scheme="gray")),
+                answer_actions(m, i),
                 spacing="3",
                 width="100%",
             ),
@@ -247,7 +332,7 @@ def composer() -> rx.Component:
         rx.hstack(
             rx.input(
                 name="question",
-                placeholder="Задайте вопрос по документам…",
+                placeholder="Задайте вопрос, можно уточнять предыдущий ответ…",
                 size="3",
                 radius="full",
                 flex="1",
@@ -289,7 +374,7 @@ def chat() -> rx.Component:
             rx.cond(
                 State.messages.length() > 0,
                 rx.vstack(
-                    rx.foreach(State.messages, message_bubble),
+                    rx.foreach(State.messages, lambda m, i: message_bubble(m, i)),
                     spacing="5",
                     width="100%",
                     max_width="820px",

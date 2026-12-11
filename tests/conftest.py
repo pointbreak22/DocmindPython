@@ -9,6 +9,7 @@ from docmind.embeddings import HashingEmbedder
 from docmind.llm.fake import FakeLLM
 from docmind.rag import RAGService
 from docmind.retrieval import Retriever
+from docmind.storage import FileStore
 from docmind.vectorstore import QdrantStore
 
 SAMPLE_DOCS = Path(__file__).resolve().parent.parent / "sample_docs"
@@ -25,9 +26,17 @@ def store(embedder: HashingEmbedder) -> QdrantStore:
 
 
 @pytest.fixture
-def service(embedder: HashingEmbedder, store: QdrantStore) -> RAGService:
+def service(embedder: HashingEmbedder, store: QdrantStore, tmp_path: Path) -> RAGService:
     retriever = Retriever(embedder, store, candidate_k=10)
-    return RAGService(embedder, store, retriever, FakeLLM(), chunk_size=300, chunk_overlap=50)
+    return RAGService(
+        embedder,
+        store,
+        retriever,
+        FakeLLM(),
+        files=FileStore(tmp_path / "files"),
+        chunk_size=300,
+        chunk_overlap=50,
+    )
 
 
 @pytest.fixture
