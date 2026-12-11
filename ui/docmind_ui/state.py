@@ -72,6 +72,11 @@ class State(rx.State):
     uploading: bool = False
     api_ok: bool = True
     llm_name: str = ""
+    panel_open: bool = False  # documents panel on phones (always shown on desktop)
+
+    @rx.event
+    def toggle_panel(self):
+        self.panel_open = not self.panel_open
 
     @rx.var
     def total_chunks(self) -> int:

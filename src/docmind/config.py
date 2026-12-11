@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -35,9 +35,15 @@ class Settings(BaseSettings):
     data_dir: str = "data/files"
 
     # LLM
-    llm_provider: Literal["anthropic", "ollama", "fake"] = "anthropic"
+    llm_provider: Literal["anthropic", "openrouter", "ollama", "fake"] = "anthropic"
     anthropic_model: str = "claude-opus-5-5"
     anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    # OpenRouter (or any OpenAI-compatible API): one key for Claude, GPT, Llama, free models…
+    openrouter_api_key: str = Field(
+        default="", validation_alias=AliasChoices("OPENROUTER_API_KEY", "DOCMIND_OPENROUTER_API_KEY")
+    )
+    openrouter_model: str = "openrouter/auto"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
     max_answer_tokens: int = 4096

@@ -90,16 +90,55 @@ def document_row(doc: Doc) -> rx.Component:
     )
 
 
+MOBILE_ONLY = rx.breakpoints(initial="flex", md="none")
+
+
 def sidebar() -> rx.Component:
     return rx.vstack(
         rx.hstack(
             rx.icon("library-big", color=rx.color("accent", 10)),
             rx.heading("DocMind", size="5"),
             rx.spacer(),
+            # On phones the documents panel is collapsed behind this button so the chat comes first.
+            rx.button(
+                rx.icon("files", size=16),
+                rx.badge(State.documents.length(), variant="solid", radius="full", size="1"),
+                rx.icon(rx.cond(State.panel_open, "chevron-up", "chevron-down"), size=14),
+                variant="soft",
+                size="2",
+                on_click=State.toggle_panel,
+                display=MOBILE_ONLY,
+            ),
             rx.color_mode.button(variant="ghost", size="2"),
             width="100%",
             align="center",
         ),
+        rx.vstack(
+            sidebar_body(),
+            display=rx.breakpoints(initial=rx.cond(State.panel_open, "flex", "none"), md="flex"),
+            width="100%",
+            flex="1",
+            min_height="0",
+            spacing="3",
+        ),
+        width=rx.breakpoints(initial="100%", md="320px"),
+        min_width=rx.breakpoints(initial="auto", md="320px"),
+        height=rx.breakpoints(initial="auto", md="100vh"),
+        max_height=rx.breakpoints(initial="85vh", md="100vh"),
+        overflow_y=rx.breakpoints(initial="auto", md="visible"),
+        position=rx.breakpoints(initial="sticky", md="static"),
+        top="0",
+        z_index="5",
+        padding=rx.breakpoints(initial="0.75em 1em", md="1.25em"),
+        spacing="3",
+        border_right=rx.breakpoints(initial="none", md=f"1px solid {rx.color('gray', 4)}"),
+        border_bottom=rx.breakpoints(initial=f"1px solid {rx.color('gray', 4)}", md="none"),
+        background=rx.color("gray", 1),
+    )
+
+
+def sidebar_body() -> rx.Component:
+    return rx.fragment(
         rx.text("Поиск и ответы по вашим документам", size="2", color_scheme="gray"),
         rx.separator(),
         upload_zone(),
@@ -134,6 +173,7 @@ def sidebar() -> rx.Component:
             type="hover",
             scrollbars="vertical",
             flex="1",
+            max_height=rx.breakpoints(initial="30vh", md="none"),
         ),
         rx.separator(),
         rx.vstack(
@@ -169,19 +209,12 @@ def sidebar() -> rx.Component:
             ),
             align="center",
         ),
-        width=["100%", "100%", "320px"],
-        min_width=["auto", "auto", "320px"],
-        height=["auto", "auto", "100vh"],
-        padding="1.25em",
-        spacing="3",
-        border_right=f"1px solid {rx.color('gray', 4)}",
-        background=rx.color("gray", 1),
     )
 
 
 # ---------------------------------------------------------------- chat
 @rx.memo
-def answer_markdown(content: str) -> rx.Component:
+def answer_markdown(content: rx.Var[str]) -> rx.Component:
     # A separate React component: rx.markdown calls hooks, which must not run inside a
     # conditional branch of the message foreach.
     return rx.markdown(content)
@@ -191,13 +224,27 @@ def citation_card(c: Citation) -> rx.Component:
     return rx.hover_card.root(
         rx.hover_card.trigger(
             rx.badge(
-                rx.text(f"[{c.index}]", weight="bold"),
-                rx.text(c.title, trim="both", max_width="180px"),
-                rx.cond(c.page > 0, rx.text(f"стр. {c.page}")),
+                rx.text(f"[{c.index}]", weight="bold", flex_shrink="0"),
+                # min_width=0 + ellipsis keeps a long title inside the chip instead of
+                # spilling over the page label next to it.
+                rx.text(
+                    c.title,
+                    max_width="200px",
+                    min_width="0",
+                    overflow="hidden",
+                    white_space="nowrap",
+                    text_overflow="ellipsis",
+                ),
+                rx.cond(
+                    c.page > 0,
+                    rx.text(f"стр. {c.page}", color_scheme="gray", flex_shrink="0", white_space="nowrap"),
+                ),
                 variant="surface",
                 radius="full",
                 size="2",
                 cursor="help",
+                max_width="100%",
+                overflow="hidden",
             )
         ),
         rx.hover_card.content(
@@ -332,7 +379,7 @@ def composer() -> rx.Component:
         rx.hstack(
             rx.input(
                 name="question",
-                placeholder="Задайте вопрос, можно уточнять предыдущий ответ…",
+                placeholder="Задайте вопрос…",
                 size="3",
                 radius="full",
                 flex="1",
@@ -385,12 +432,26 @@ def chat() -> rx.Component:
             ),
             flex="1",
             width="100%",
-            overflow_y="auto",
-            padding_x="1.5em",
+            overflow_y=rx.breakpoints(initial="visible", md="auto"),
+            padding_x=rx.breakpoints(initial="1em", md="1.5em"),
         ),
-        rx.box(composer(), width="100%", max_width="820px", margin_x="auto", padding="1em 1.5em 1.5em"),
+        rx.box(
+            composer(),
+            width="100%",
+            max_width="820px",
+            margin_x="auto",
+            padding=rx.breakpoints(initial="0.75em 1em", md="1em 1.5em 1.5em"),
+            # On phones the page scrolls as a whole, so keep the input pinned to the bottom.
+            position=rx.breakpoints(initial="sticky", md="static"),
+            bottom="0",
+            background=rx.breakpoints(initial=rx.color("gray", 1), md="transparent"),
+            border_top=rx.breakpoints(initial=f"1px solid {rx.color('gray', 4)}", md="none"),
+        ),
         flex="1",
-        height="100vh",
+        width="100%",
+        min_width="0",
+        height=rx.breakpoints(initial="auto", md="100vh"),
+        min_height=rx.breakpoints(initial="60vh", md="0"),
         spacing="0",
     )
 

@@ -21,7 +21,7 @@ natural language, citing the exact document and page every statement comes from.
 - **Follow-up questions.** The conversation history goes to the LLM, and a follow-up like "and for sick leave?" is searched together with the previous question.
 - **Multilingual.** Multilingual embeddings: ask in Russian about English documents and vice versa.
 - **Streaming.** Answers arrive token by token over Server-Sent Events.
-- **Swappable LLM.** Claude (default), any local model through Ollama, or an offline extractive mode for demos and tests.
+- **Swappable LLM.** Claude (default), any of hundreds of models through OpenRouter (including free ones), a local model through Ollama, or an offline extractive mode for demos and tests.
 - **Optional reranking.** A cross-encoder re-scores the top candidates for higher precision.
 - **Per-document filters.** Restrict a question to selected documents.
 - **Idempotent ingestion.** Re-uploading a file replaces its old chunks (deterministic chunk ids).
@@ -47,7 +47,7 @@ flowchart LR
         B["BM25 encoder<br/>stemmed ru/en"] --> Q
         Q --> RR["Cross-encoder<br/>reranker (optional)"]
     end
-    LLM["LLM<br/>Claude · Ollama"]
+    LLM["LLM<br/>Claude · OpenRouter · Ollama"]
 
     U -- HTTP --> R1 --> L
     C --> E & B
@@ -74,7 +74,7 @@ score calibration between the two very different scales.
 ```
 src/docmind/
 ├── ingestion/        loaders (PDF/DOCX/MD/TXT) and the recursive chunker
-├── llm/              LLM protocol + Anthropic, Ollama and offline implementations
+├── llm/              LLM protocol + Anthropic, OpenRouter, Ollama and offline implementations
 ├── api/              FastAPI app, request/response schemas
 ├── embeddings.py     Embedder protocol, sentence-transformers and hashing backends
 ├── sparse.py         BM25 sparse vectors with ru/en stemming
@@ -125,7 +125,10 @@ uvicorn docmind.api.main:app --reload                   # API on :8000
 cd ui && pip install -r requirements.txt && reflex run  # UI on :3000
 ```
 
-No API key? Run fully offline: `DOCMIND_LLM_PROVIDER=fake` answers by quoting the best source.
+Using OpenRouter instead: set `DOCMIND_LLM_PROVIDER=openrouter`, `OPENROUTER_API_KEY=sk-or-...` and optionally
+`DOCMIND_OPENROUTER_MODEL` (default `openrouter/auto`; any model id from openrouter.ai/models, including `:free` ones).
+
+No API key? Run fully offline: `DOCMIND_LLM_PROVIDER=fake` lists the source sentences that best match the question, with citations.
 (The screenshots above were taken in this mode.)
 
 ### CLI
@@ -166,7 +169,9 @@ All settings are environment variables with the `DOCMIND_` prefix (see [.env.exa
 
 | Variable | Default | |
 |---|---|---|
-| `DOCMIND_LLM_PROVIDER` | `anthropic` | `anthropic`, `ollama` or `fake` |
+| `DOCMIND_LLM_PROVIDER` | `anthropic` | `anthropic`, `openrouter`, `ollama` or `fake` |
+| `OPENROUTER_API_KEY` | — | Key for the `openrouter` provider |
+| `DOCMIND_OPENROUTER_MODEL` | `openrouter/auto` | Any OpenRouter model id |
 | `DOCMIND_ANTHROPIC_MODEL` | `claude-opus-5-5` | Any Claude model id |
 | `DOCMIND_ANTHROPIC_EFFORT` | `medium` | `low` … `max`: depth vs. cost |
 | `DOCMIND_EMBEDDING_MODEL` | `paraphrase-multilingual-MiniLM-L12-v2` | Any sentence-transformers model, or `hashing` for offline |
